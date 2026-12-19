@@ -1,0 +1,103 @@
+<!DOCTYPE html><meta charset="utf-8"><title>Content check</title><pre id="o">running</pre>
+<script src="../data/catalog.js"></script>
+<script>
+/* Open with ?ids=url-shortener,pastebin (or ?ids=all, or ?concepts=1). Prints OK or a list of problems. */
+const P = new URLSearchParams(location.search), out = [], o = document.getElementById('o');
+const load = s => new Promise(r => { const e = document.createElement('script'); e.src = s; e.onload = () => r(1); e.onerror = () => { out.push('MISSING FILE ' + s); r(0); }; document.head.append(e); });
+let cur = ''; window.onerror = (m, f, l, c) => { out.push('JS ERROR ' + (f || '').split('/').pop() + ':' + l + ':' + c + ' ' + m); };
+const bad = m => out.push(cur + ': ' + m);
+const strings = (x, f, path = '') => { if (typeof x === 'string') f(x, path); else if (x && typeof x === 'object') for (const k in x) strings(x[k], f, path + '.' + k); };
+const text = h => { const d = document.createElement('div'); d.innerHTML = h; return d.textContent; };
+function common(x) {
+  strings(x, (s, p) => {
+    for (const m of s.matchAll(/\[\[([^\]|]+)(\|[^\]]*)?\]\]/g)) { const k = m[1]; if (/code|sig/.test(p)) continue; if (k.startsWith('q:') ? !SD.byId[k.slice(2)] : !SD.cmeta[k]) bad('unknown link [[' + k + ']] at ' + p); }
+    if (/lorem ipsum|\bTODO\b|\bTBD\b/.test(s)) bad('placeholder text at ' + p);
+    if (/[\u{1F300}-\u{1FAFF}]/u.test(s)) bad('emoji at ' + p);
+    if (!/\.code$|\.sig$|\.src$|\.(has|does)\.\d+$|\.n$/.test(p)) {
+ const d = document.createElement('div'); d.innerHTML = s; for (const e of d.querySelectorAll('*')) if (!/^(B|I|EM|STRONG|CODE|BR|UL|OL|LI|P|TABLE|THEAD|TBODY|TR|TD|TH|SUP|SUB|H4)$/.test(e.tagName)) bad('tag <' + e.tagName.toLowerCase() + '> not allowed at ' + p + ' (write < as &lt;)'); }
+  });
+}
+const N = (o, k, min, max = 99) => { const a = o[k]; if (!Array.isArray(a)) return bad('missing list "' + k + '"'), []; if (a.length < min || a.length > max) bad(`"${k}" has ${a.length}, needs ${min}-${max}`); return a; };
+const S = (o, k, where, min = 1) => { if (typeof o?.[k] !== 'string' || text(o[k]).length < min) bad(`${where || ''} needs text "${k}" of at least ${min} characters`); };
+const links = o => { for (const s of N(o, 'sources', o.min || 3, 10)) { S(s, 't', 'source'); if (!/^https?:\/\//.test(s.u || '')) bad('source url ' + s.u); } };
+function question(id) {
+  cur = id; const q = SD.content[id]; if (!q) return bad('SD.q was not called with this id'); common(q);
+  S(q, 'story', '', 120); S(q, 'core', '', 80);
+  N(q, 'clarify', 5, 8).forEach((c, i) => ['q', 'a', 'why'].forEach(k => S(c, k, 'clarify ' + i)));
+  N(q, 'fr', 3, 7); N(q, 'out', 2, 6); N(q, 'nfr', 3, 6).forEach((c, i) => ['k', 'v', 'why'].forEach(k => S(c, k, 'nfr ' + i)));
+  if (q.est) { const v = {}; N(q.est, 'inputs', 3, 6).forEach(i => { v[i.k] = i.v; S(i, 'l', 'est input'); if (!(i.min > 0 && i.min <= i.v && i.v <= i.max)) bad('est input ' + i.k + ' needs 0 < min <= v <= max'); });
+    N(q.est, 'rows', 3, 7).forEach(r => { let x; try { x = r.f(v); } catch (e) { bad('est row "' + r.l + '" ' + e); } if (!Number.isFinite(x)) bad('est row "' + r.l + '" is not a number'); S(r, 'n', 'est row'); }); S(q.est, 'so', 'est', 60); }
+  else S(q, 'noest', 'without est', 60);
+  N(q, 'api', 2, 8).forEach((a, i) => { S(a, 'sig', 'api ' + i); S(a, 'd', 'api ' + i); });
+  N(q, 'data', 1, 7).forEach((t, i) => { S(t, 't', 'data ' + i); S(t, 'store', 'data ' + i); S(t, 'why', 'data ' + i); if (!t.cols?.length) bad('data ' + i + ' needs cols'); t.cols?.forEach(c => { if (!Array.isArray(c) || c.length < 2 || c.length > 3) bad('cols must be [name, type, note?]'); }); });
+  N(q, 'evolve', 3, 5).forEach((e, i) => ['n', 'how', 'breaks'].forEach(k => S(e, k, 'evolve ' + i)));
+  diagram(q.diagram || {});
+  N(q, 'deep', 3, 6).forEach((d, i) => { S(d, 't', 'deep ' + i); S(d, 'h', 'deep ' + i, 350); });
+  N(q, 'decisions', 3, 5).forEach((d, i) => { S(d, 'q', 'decision ' + i); S(d, 'why', 'decision ' + i, 60); S(d, 'flip', 'decision ' + i, 30); N(d, 'options', 2, 4).forEach(p => ['n', 'good', 'bad'].forEach(k => S(p, k, 'decision ' + i + ' option'))); if (!d.options?.[d.pick]) bad('decision ' + i + ' pick'); });
+  N(q, 'failures', 4, 8).forEach((f, i) => ['if', 'then'].forEach(k => S(f, k, 'failure ' + i)));
+  N(q, 'mistakes', 4, 7).forEach((m, i) => ['m', 'fix'].forEach(k => S(m, k, 'mistake ' + i)));
+  N(q, 'twists', 2, 4).forEach((t, i) => { S(t, 'q', 'twist ' + i, 25); S(t, 'a', 'twist ' + i, 220); });
+  lld(q.lld);
+  S(q, 'pitch', '', 400); N(q, 'asks', 5, 8).forEach((a, i) => ['q', 'a'].forEach(k => S(a, k, 'ask ' + i)));
+  const pos = {}; N(q, 'quiz', 5, 8).forEach((z, i) => { S(z, 'q', 'quiz ' + i); S(z, 'why', 'quiz ' + i, 30); N(z, 'o', 3, 4); if (!z.o?.[z.a]) bad('quiz ' + i + ' answer'); else pos[z.a] = (pos[z.a] || 0) + 1; });
+  if (Object.keys(pos).length < 3) bad('quiz answers sit in too few positions; spread them');
+  N(q, 'recap', 5, 8); links(q);
+}
+const W = s => text(s || '').split(/\s+/).filter(Boolean).length;
+function tale(id) {
+  const t = SD.tales[id]; if (!t) { if (P.get('story') === 'need') { cur = id; bad('missing data/story/' + id + '.js'); } return; }
+  cur = id + ' (story)'; common(t);
+  strings(t, (s, p) => { if (/\u2014/.test(s)) bad('em dash at ' + p + '; use a comma, colon or full stop'); if (/question file|story file|data\/q/i.test(s)) bad('behind-the-scenes wording ("question file") at ' + p + '; the reader never sees files, so say "at the Ask stop", "our estimate" and so on'); });
+  const range = (s, where, min, max) => { const n = W(s); if (n < min || n > max) bad(`${where} has ${n} words, needs ${min}-${max}`); };
+  range(t.aim, 'aim', 150, 420);
+  if (!Array.isArray(t.ch) || t.ch.length !== 10) bad('ch needs exactly 10 chapters, one per stop'); else t.ch.forEach((c, i) => range(c, 'chapter ' + i, 200, 650));
+  const at = new Set(); N(t, 'forks', 5, 8).forEach((f, i) => { const w = 'fork ' + i; if (!(Number.isInteger(f.at) && f.at >= 0 && f.at <= 9)) bad(w + ' "at" must be a stop number 0-9'); at.add(f.at);
+    S(f, 'q', w, 15); range(f.ctx, w + ' ctx', 25, 140); N(f, 'opts', 3, 4).forEach((o, k) => { ['n', 'how', 'wins', 'hurts', 'fits'].forEach(x => S(o, x, w + ' option ' + k, x === 'n' ? 2 : 20)); range(o.how, w + ' option ' + k + ' how', 12, 110); });
+    if (!f.opts?.[f.pick]) bad(w + ' pick'); range(f.because, w + ' because', 110, 380); range(f.change, w + ' change', 20, 130);
+    const bc = text(f.because).toLowerCase(), others = (f.opts || []).filter((o, k) => k !== f.pick).map(o => text(o.n).toLowerCase().split(/[^a-z0-9-]+/).filter(x => x.length > 3 || /\d/.test(x))); if (others.some(ws => ws.length && !ws.some(x => bc.includes(x)))) bad(w + ' "because" should say why not each other option (name them)'); });
+  if (at.size < 3) bad('forks sit at only ' + at.size + ' stops; spread them over at least 3');
+}
+function lld(d) {
+  if (!d) return bad('missing "lld" (the Code stop)');
+  S(d, 'zoom', 'lld', 150); N(d, 'flow', 4, 9).forEach((s, i) => { if (text(s).length < 30) bad('lld flow ' + i + ' too short'); });
+  const names = new Set(); N(d, 'classes', 4, 10).forEach((k, i) => { S(k, 'n', 'lld class ' + i); S(k, 'role', 'lld class ' + i, 40); if (names.has(k.n)) bad('lld class twice ' + k.n); names.add(k.n);
+    if (!/^(class|interface|enum|record|abstract class)$/.test(k.kind || '')) bad('lld class ' + k.n + ' kind must be class, interface, enum, record or abstract class');
+    if (!(k.has?.length || k.does?.length)) bad('lld class ' + k.n + ' needs has or does'); [...(k.has || []), ...(k.does || [])].forEach(x => { if (typeof x !== 'string' || !x.trim()) bad('lld class ' + k.n + ' has an empty entry'); }); });
+  N(d, 'patterns', 2, 5).forEach((p, i) => ['p', 'where', 'why'].forEach(k => S(p, k, 'lld pattern ' + i)));
+  if (!d.code || typeof d.code.src !== 'string' || d.code.src.split('\n').length < 20) bad('lld code.src needs at least 20 lines'); else if (d.code.src.split('\n').length > 120) bad('lld code.src over 120 lines');
+  S(d, 'conc', 'lld', 250); S(d, 'extend', 'lld', 200); S(d, 'test', 'lld', 200);
+}
+function diagram(d) {
+  const n = N(d, 'nodes', 4, 13), by = {}, box = {}, used = {};
+  for (const a of n) { if (by[a.id]) bad('node id twice ' + a.id); by[a.id] = a; S(a, 'd', 'node ' + a.id, 40); S(a, 'x', 'node ' + a.id + ' (what if it dies)', 25);
+    if (!['client', 'service', 'db', 'cache', 'queue', 'blob', 'external', 'worker', 'lb'].includes(a.kind)) bad('node kind ' + a.kind);
+    if (!(a.c >= 0 && a.c <= 4 && a.r >= 0 && a.r <= 5)) bad('node ' + a.id + ' must be in c 0-4, r 0-5');
+    const L = String(a.l).split('\n'); if (L.length > 2 || L.some(t => t.length > 17)) bad('node label "' + a.l + '": at most 2 lines of 17 characters');
+    const cx = a.c * 200 + 100, cy = a.r * 108 + 54;
+    for (const k in used) if (Math.abs(used[k][0] - cx) < 170 && Math.abs(used[k][1] - cy) < 90) bad(`nodes ${k} and ${a.id} overlap`);
+    box[a.id] = used[a.id] = [cx, cy]; }
+  const seen = {}; const E = N(d, 'edges', 3, 18);
+  for (const [f, t, l] of E) { if (!by[f] || !by[t]) { bad(`edge ${f}>${t} unknown node`); continue; }
+    const key = [f, t].sort().join('>'); if (seen[key]) bad(`two edges between ${f} and ${t}; merge them`); seen[key] = 1;
+    if (l && l.length > 13) bad(`edge label "${l}" over 13 characters`);
+    const [x1, y1] = box[f], [x2, y2] = box[t];
+    for (const k in box) if (k !== f && k !== t) { const [bx, by2] = box[k]; for (let i = 1; i < 60; i++) { const x = x1 + (x2 - x1) * i / 60, y = y1 + (y2 - y1) * i / 60; if (Math.abs(x - bx) < 72 && Math.abs(y - by2) < 33) { bad(`edge ${f}>${t} runs through node ${k}; move a node`); break; } } } }
+  for (const k in by) if (!E.some(e => e[0] === k || e[1] === k)) bad('node ' + k + ' has no edge');
+  N(d, 'flows', 2, 4).forEach(f => { S(f, 'n', 'flow'); N(f, 'steps', 3, 10).forEach(([a, b, t]) => { if (!seen[[a, b].sort().join('>')]) bad(`flow "${f.n}" step ${a}>${b} has no edge`); if (!t || t.length < 15) bad('flow step text'); }); });
+}
+function concept(id) {
+  cur = 'concept ' + id; const c = SD.concepts[id]; if (!c) return bad('missing'); common(c);
+  S(c, 'short', '', 40); if (text(c.short || '').length > 220) bad('short over 220 characters'); S(c, 'picture', '', 80); S(c, 'why', '', 100); S(c, 'how', '', 350); N(c, 'use', 2, 5); N(c, 'avoid', 2, 5);
+  N(c, 'confuse', 1, 4).forEach(x => ['m', 'fix'].forEach(k => S(x, k, 'confuse'))); N(c, 'senior', 2, 4).forEach(x => ['say', 'mean'].forEach(k => S(x, k, 'senior'))); S(c, 'work', '', 60); N(c, 'check', 2, 4).forEach(x => ['q', 'a'].forEach(k => S(x, k, 'check'))); links({ sources: c.sources, min: 2 });
+}
+(async () => {
+  let ids = (P.get('ids') || '').split(',').filter(Boolean); if (ids[0] === 'all') ids = SD.qs.map(q => q.id);
+  for (const id of ids) { if (!SD.byId[id]) { out.push('not in catalog: ' + id); continue; } if (await load('../data/q/' + id + '.js')) question(id); await new Promise(r => { const e = document.createElement('script'); e.src = '../data/story/' + id + '.js'; e.onload = e.onerror = r; document.head.append(e); }); tale(id); }
+  let cs = []; if (P.get('concepts')) { await load('../data/concepts-1.js'); await load('../data/concepts-2.js'); await load('../data/concepts-3.js'); await load('../data/concepts-4.js');
+
+ cs = P.get('concepts') === '1' ? SD.clist.map(c => c[0]) : P.get('concepts').split(','); cs.forEach(concept); }
+  let urls = ''; if (P.get('urls')) { const u = []; for (const k in SD.content) SD.content[k].sources?.forEach(s => u.push('URL ' + k + ' ' + s.u)); for (const k in SD.concepts) SD.concepts[k].sources?.forEach(s => u.push('URL ' + k + ' ' + s.u)); urls = '\n' + u.join('\n'); }
+  o.textContent = (out.length ? out.length + ' PROBLEMS\n' + out.join('\n') : 'OK ' + ids.length + ' questions (' + Object.keys(SD.tales).length + ' with stories), ' + cs.length + ' concepts') + urls + '\nEND';
+
+})();
+</script>
